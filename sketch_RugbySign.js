@@ -832,9 +832,178 @@ function undoAction(){
 
 function drawArrow(s,e,c){push();translate(e.x,e.y);rotate(atan2(e.y-s.y,e.x-s.x));fill(c);noStroke();triangle(0,0,-14,-7,-14,7);pop();}
 function drawArrowSmall(s,e){push();translate(e.x,e.y);rotate(atan2(e.y-s.y,e.x-s.x));fill(255,255,0);noStroke();triangle(0,0,-10,-5,-10,5);pop();}
-function saveData(){let j={mode:currentMode,isLeftSide:isLeftSide,players:[],runs:[],passes:[]};for(let p of BK)if(p)j.players.push(p2j(p,"BK"));for(let p of scrum)if(p)j.players.push(p2j(p,"SCRUM"));for(let r of runs){let pts=[];for(let v of r.path)pts.push({x:v.x,y:v.y});j.runs.push({player:r.p.number,path:pts});}for(let p of passes)j.passes.push({from:p.from.number,to:p.to?p.to.number:-1,throwIdx:p.throwPathIndex,catchIdx:p.catchPathIndex,isGhost:p.isGhost});saveJSON(j,'rugby_play.json');}
-function p2j(p,t){let sx=p.x,sy=p.y,r=getRunFor(p);if(r) {sx=r.path[0].x;sy=r.path[0].y;} return{number:p.number,type:t,x:sx,y:sy};}
-function handleFile(f){if(f.subtype==='json'||f.name.endsWith('.json')){resetAll();let j=f.data;currentMode=j.mode;isLeftSide=j.isLeftSide;if(currentMode==="SCRUM")initScrumPlayers();else initLineoutPlayers(isLeftSide);for(let po of j.players){let p=getP(po.number);if(p){p.x=po.x;p.y=po.y;}}for(let ro of j.runs){let p=getP(ro.player);if(p){let r=new RunAction(p);r.path=[];for(let pt of ro.path)r.path.push(createVector(pt.x,pt.y));runs.push(r);}}for(let po of j.passes){let fp=getP(po.from),tp=getP(po.to);if(fp){let rf=getRunFor(fp),rt=getRunFor(tp);let tPos=(rf&&po.throwIdx<rf.path.length)?rf.path[po.throwIdx]:createVector(fp.x,fp.y);let cPos=tp?((rt&&po.catchIdx<rt.path.length)?rt.path[po.catchIdx]:createVector(tp.x,tp.y)):createVector(tPos.x+100,tPos.y);passes.push(new PassAction(fp,tp,po.throwIdx,po.catchIdx,tPos,cPos,po.isGhost));}}determineFirstHolder();state="PLAY";}}
+// ==========================================
+// セーブ＆ロード完全対応版（差し替え用）
+// ==========================================
+
+// 補助1：選手がどのグループの何番目かを正確に特定する
+function getPlayerId(p) {
+  if (!p) return null;
+  let idx;
+  idx = scrum.indexOf(p); if (idx !== -1) return { group: "scrum", idx: idx };
+  idx = BK.indexOf(p); if (idx !== -1) return { group: "BK", idx: idx };
+  idx = enemyScrum.indexOf(p); if (idx !== -1) return { group: "enemyScrum", idx: idx };
+  idx = enemyBK.indexOf(p); if (idx !== -1) return { group: "enemyBK", idx: idx };
+  return null;
+}
+
+// 補助2：IDから選手オブジェクトを正確に復元する
+function getPlayerFromId(info) {
+  if (!info) return null;
+  if (info.group === "scrum") return scrum[info.idx];
+  if (info.group === "BK") return BK[info.idx];
+  if (info.group === "enemyScrum") return enemyScrum[info.idx];
+  if (info.group === "enemyBK") return enemyBK[info.idx];
+  return null;
+}
+
+// 補助3：★修正点★ 選手の「走り出す前のスタート位置」を保存する
+function getSavePos(p) {
+  if (!p) return null;
+  let r = runs.find(run => run.p === p);
+  // もし走る予定があるなら、その線の最初の座標を保存（これがないと再生後の位置が保存されてしまう）
+  if (r && r.path.length > 0) {
+    return { x: r.path[0].x, y: r.path[0].y };
+  }
+  return { x: p.x, y: p.y };
+}
+
+// セーブ関数
+function saveData() {
+  let data = {
+    mode: currentMode,
+    isLeftSide: isLeftSide,
+    // ★追加：現在の場面（state）を保存する。再生中ならDEFENSE画面として保存
+    state: (state === "PLAY" || state === "TV_VIEW") ? "DEFENSE" : state, 
+
+    scrum: scrum.map(p => getSavePos(p)),
+    BK: BK.map(p => getSavePos(p)),
+    enemyScrum: enemyScrum.map(p => getSavePos(p)),
+    enemyBK: enemyBK.map(p => getSavePos(p)),
+    runs: runs.map(r => {
+      let snapInfo = null;
+      if (r.snapTarget) {
+        let trIdx = runs.indexOf(r.snapTarget.targetRun);
+        if (trIdx !== -1) snapInfo = { runIdx: trIdx, targetIdx: r.snapTarget.targetIdx };
+      }
+      return {
+        p_info: getPlayerId(r.p),
+        path: r.path.map(pt => ({x: pt.x, y: pt.y})),
+        snapInfo: snapInfo
+      };
+    }),
+    passes: passes.map(pa => ({
+      from_info: getPlayerId(pa.from),
+      to_info: getPlayerId(pa.to),
+      throwIdx: pa.throwPathIndex,
+      catchIdx: pa.catchPathIndex,
+      throwPos: {x: pa.throwPos.x, y: pa.throwPos.y},
+      catchPos: {x: pa.catchPos.x, y: pa.catchPos.y},
+      isGhost: pa.isGhost
+    })),
+    actionHistory: (typeof actionHistory !== 'undefined' ? actionHistory : []).map(act => {
+      if (act.type === "RUN") return { type: "RUN", p_info: getPlayerId(act.run.p) };
+      if (act.type === "PASS") return { type: "PASS", from_info: getPlayerId(act.pass.from) };
+      return null;
+    }).filter(act => act !== null)
+  };
+  saveJSON(data, 'rugby_play.json');
+}
+
+// ロード関数
+function handleFile(f) {
+  if (f.subtype !== 'json' && !f.name.endsWith('.json')) return;
+  
+  resetAll(); 
+  let j = f.data;
+  currentMode = j.mode;
+  isLeftSide = j.isLeftSide;
+  
+  if (currentMode === "SCRUM") {
+    initScrumPlayers();
+  } else {
+    initLineoutPlayers(isLeftSide);
+  }
+  if (typeof initDefensePlayers === "function") initDefensePlayers();
+
+  for (let i = 0; i < 8; i++) {
+    if (j.scrum && j.scrum[i] && scrum[i]) { scrum[i].x = j.scrum[i].x; scrum[i].y = j.scrum[i].y; }
+    if (j.enemyScrum && j.enemyScrum[i] && enemyScrum[i]) { enemyScrum[i].x = j.enemyScrum[i].x; enemyScrum[i].y = j.enemyScrum[i].y; }
+  }
+  for (let i = 0; i < 7; i++) {
+    if (j.BK && j.BK[i] && BK[i]) { BK[i].x = j.BK[i].x; BK[i].y = j.BK[i].y; }
+    if (j.enemyBK && j.enemyBK[i] && enemyBK[i]) { enemyBK[i].x = j.enemyBK[i].x; enemyBK[i].y = j.enemyBK[i].y; }
+  }
+
+  runs = [];
+  if (j.runs) {
+    for (let ro of j.runs) {
+      let p = getPlayerFromId(ro.p_info);
+      if (p) {
+        let r = new RunAction(p);
+        r.path = ro.path.map(pt => createVector(pt.x, pt.y));
+        r.arrivalTimes = [0];
+        for (let i = 1; i < r.path.length; i++) {
+           let d = p5.Vector.dist(r.path[i-1], r.path[i]) / PPM;
+           r.arrivalTimes.push(r.arrivalTimes[i-1] + (d / SPRINT_SPEED_M));
+        }
+        runs.push(r);
+      }
+    }
+    for (let i = 0; i < j.runs.length; i++) {
+       let ro = j.runs[i];
+       if (ro.snapInfo && runs[ro.snapInfo.runIdx]) {
+           runs[i].snapTarget = {
+               targetRun: runs[ro.snapInfo.runIdx],
+               targetIdx: ro.snapInfo.targetIdx
+           };
+       }
+    }
+  }
+
+  passes = [];
+  if (j.passes) {
+    for (let po of j.passes) {
+      let fp = getPlayerFromId(po.from_info);
+      let tp = getPlayerFromId(po.to_info);
+      if (fp) {
+        let tPos = createVector(po.throwPos.x, po.throwPos.y);
+        let cPos = createVector(po.catchPos.x, po.catchPos.y);
+        passes.push(new PassAction(fp, tp, po.throwIdx, po.catchIdx, tPos, cPos, po.isGhost));
+      }
+    }
+  }
+
+  // ★追加：UNDO履歴（場面）の復元
+  if (typeof actionHistory !== 'undefined') {
+    actionHistory = [];
+    if (j.actionHistory) {
+      for (let act of j.actionHistory) {
+        if (act.type === "RUN") {
+          let p = getPlayerFromId(act.p_info);
+          let r = runs.find(run => run.p === p);
+          if (r) actionHistory.push({ type: "RUN", run: r });
+        } else if (act.type === "PASS") {
+          let p = getPlayerFromId(act.from_info);
+          let pass = passes.find(pa => pa.from === p);
+          if (pass) actionHistory.push({ type: "PASS", pass: pass });
+        }
+      }
+    }
+  }
+  
+ // 再生準備完了状態にセット
+  if (typeof determineFirstHolder === 'function') determineFirstHolder();
+  if (typeof resetPlay === 'function') resetPlay();
+  
+  // 引きかけの線をリセット（これがないとロード後におかしくなることがあります）
+  currentRecordingRun = null;
+  tempPassSenderRun = null;
+  tempPassSenderIdx = -1;
+  
+  // ★変更：保存した時の場面（state）にそのまま復帰する
+  state = j.state || "DEFENSE"; 
+}
 function triggerFileLoad(){let e=document.querySelector('input[type="file"]');if(e)e.click();}
 function getP(n){for(let p of BK)if(p&&p.number===n)return p;for(let s of scrum)if(s&&s.number===n)return s;return null;}
 
