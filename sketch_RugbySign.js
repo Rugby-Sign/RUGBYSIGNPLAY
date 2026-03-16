@@ -340,7 +340,7 @@ function drawTvView() {
   new Button("▶ PLAY", 20, height - 130, ctrlW, ctrlH, color(76, 175, 80), () => startPlay(0.4)).display();
   
   // ★ここに追加：TV_VIEW専用の HIDE LINES ボタン
-  new Button(hideLinesInTv ? "SHOW LINES" : "HIDE LINES", 20, height - 190, ctrlW, ctrlH, color(100, 150, 200), () => { hideLinesInTv = !hideLinesInTv; }).display();
+  new Button(hideLinesInTv ? "SHOW" : "H I D E", 20, height - 190, ctrlW, ctrlH, color(100, 150, 200), () => { hideLinesInTv = !hideLinesInTv; }).display();
 }
 
 function drawMainGame() {
